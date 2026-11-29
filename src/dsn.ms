@@ -154,11 +154,7 @@ fn parse_url(rest String) Config! {
 
 	var first = true
 
-	// Bound to names before the loops: see
-	// https://github.com/manuscript-lang/manuscript/issues/7284.
-	host_list := hosts.split(",")
-
-	for host in host_list {
+	for host in hosts.split(",") {
 		if host.is_empty() {
 			first = false
 			continue
@@ -180,9 +176,7 @@ fn parse_url(rest String) Config! {
 
 	if not path.is_empty() { config.database = decode_component(path)? }
 
-	pair_list := query.split("&")
-
-	for pair in pair_list {
+	for pair in query.split("&") {
 		if pair.is_empty() { continue }
 
 		var key = pair.clone()
