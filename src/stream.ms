@@ -4,7 +4,7 @@
 // large result never sits in memory whole.
 import (
 	Placement, Promise, PromiseOptions, promise from "@std/concurrency/promise.ms",
-	ReadStream, Source, WriteStream, pipe from "@std/io/io.ms",
+	ReadStream, WriteStream, pipe from "@std/io/io.ms",
 
 	Config, open from "@pg/conn.ms",
 	Value from "@pg/value.ms",
@@ -12,77 +12,79 @@ import (
 
 // What the task runs. A promise keeps what it captures borrowed unless it is a stream,
 // so the request travels over a pipe (issue #5).
-type Request:
-	config: Config
-	sql: String
-	params: List[Value]
+type Request {
+	config Config
+	sql String
+	params List[Value]
+}
 
-fn send_row(var rows: WriteStream[List[Value]], row: List[Value]) Void!:
-	return rows.write(row)
+fn send_row(var rows WriteStream[List[Value]], row List[Value]) Void! {
+	return rows.write(row.clone())
+}
 
 // Opens a connection, runs the statement and writes each row; the pipe closes at the
 // end or on failure, and the failure is the task's result.
-fn produce(var requests: ReadStream[Request], var rows: WriteStream[List[Value]]) Void!:
+fn produce(var requests ReadStream[Request], var rows WriteStream[List[Value]]) Void! {
 	next := requests.next()?
-	if next.is_none(): return rows.close()
+	if (next == null) { return ok() }
 
-	request := next.get(Request(Config(), "", []))
+	request := next
 	opened := open(request.config)
-
-	if opened.is_error():
-		void rows.close()
+	if opened.is_error() {
 		return error(opened.err().clone())
+	}
 
 	var conn = opened?
 	result := conn.run_streaming(
 		request.sql,
 		request.params,
-		fn row: send_row(var rows, row)
+		row => send_row(rows, row),
 	)
 	void conn.close()
-	void rows.close()
-	if result.is_error(): return error(result.err().clone())
+	if result.is_error() { return error(result.err().clone()) }
+}
 
-	return ok()
-
-type RowSource:
-	rows: ReadStream[List[Value]]
-	task: Promise[Void]
-	finished: Bool
+type RowSource {
+	rows ReadStream[List[Value]]
+	task Promise[Void]
+	finished Bool
+}
 
 // The next row; at the end it waits for the task so that its failure (a server error,
 // a login failure) is the stream's last item instead of a silent short result.
-fn var RowSource.next() List[Value]?!:
+fn var RowSource.next() List[Value]?! {
 	item := self.rows.next()?
-	if item.is_some(): return ok(item)
+	if (item != null) { return ok(item) }
 
-	if not self.finished:
+	if not self.finished {
 		self.finished = true
 		self.task.wait()?
+	}
 
-	return ok(none)
+	return ok(null)
+}
 
 // Closing early closes the pipe, which stops the task's writes; its resulting error is
 // expected and dropped.
-fn var RowSource.close() Void!:
+fn move RowSource.close() Void! {
 	void self.rows.close()
 
-	if not self.finished:
+	if not self.finished {
 		self.finished = true
 		void self.task.wait()
-
-	return ok()
+	}
+}
 
 // Runs `sql` on a new connection and streams its rows:
 // `stream(config, sql) | filter(...)
 // | map(...)`. `capacity` is how many rows may wait unread before the server is held
 // back. Errors, including login and server errors, arrive as the stream's final item.
 export fn stream(
-	config: Config,
-	sql: String,
-	params: List[Value] = [],
-	capacity: Int = 256,
-) ReadStream[List[Value]]:
+	config Config,
+	sql String,
+	params List[Value] = [],
+	capacity Int = 256,
+) ReadStream[List[Value]] {
 	var rows = pipe[List[Value]](capacity: capacity)
 	var writer = rows.writer()
 	var asks = pipe[Request](capacity: 1)
@@ -92,7 +94,8 @@ export fn stream(
 	void ask_writer.close()
 
 	task := promise(
-		fn: produce(var ask_reader, var writer),
-		options: PromiseOptions(placement: Placement.Spread)
+		() => produce(ask_reader, writer),
+		options: PromiseOptions(placement: Placement.Spread),
 	)
 	return ReadStream[List[Value]](RowSource(rows.reader(), task, false))
+}
