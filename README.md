@@ -31,20 +31,21 @@ Two ways to get rows as a `ReadStream`, so they compose with the standard stream
 
 ```manuscript
 import stream from "@pg/stream.ms"
-import collect, filter, map from "@std/io/streams.ms"
+import collect from "@std/io/streams.ms"
+import filter, map from "@std/io/steps.ms"
 
 // Rows as the server sends them, on their own connection; a slow reader slows the server.
-big := stream(config, "select id, name from items") | filter(fn row: row[0].int().get(0) > 100) | map(fn row: row[1].text().get(""))
+big := stream(config, "select id, name from items") | filter(row => (row[0].int() or 0) > 100) | map(row => (row[1].text() or "").clone())
 names := collect(big, max_items: 1000)?
 
 // Or the rows of a result you already fetched with `conn.query`:
-evens := collect(rows.stream() | filter(fn row: row[0].int().get(0) % 2 == 0), max_items: 100)?
+evens := collect(rows.stream() | filter(row => (row[0].int() or 0) % 2 == 0), max_items: 100)?
 ```
 
-On a pooled connection, `pool.each(sql, params, fn row: ...)` hands each row to a function as the worker's connection receives it, so a large result never sits in memory:
+On a pooled connection, `pool.each(sql, params, row => ...)` hands each row to a function as the worker's connection receives it, so a large result never sits in memory:
 
 ```manuscript
-header := pool.each("select n from big", [], fn row: add_total(var total, row))?
+header := pool.each("select n from big", [], row => add_total(total, row))?
 ```
 
 `each` is a callback, not a `ReadStream`: a stream cannot hold a pooled connection and give it back, and a pipe cannot carry a stream end (issue #9).
@@ -69,12 +70,12 @@ version that supports TLS.
 import Config, open from "@pg/conn.ms"
 import Value from "@pg/value.ms"
 
-fn main() Void!:
+fn main() Void! {
     var conn = open(Config(password: "secret"))?
     rows := conn.query("select $1::int8 + 1", [Value.Int(41)])?
     print(f"{rows.rows[0][0]}")
     conn.close()?
-    return ok()
+}
 ```
 
 `Pool` (`@pg/pool.ms`) runs statements on worker tasks that each own one connection. A connection cannot move

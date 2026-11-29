@@ -19,13 +19,17 @@ jobs:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    # A step's `shell` cannot be an expression; the job default can (Windows builds inside the MSYS2 shell).
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: linux, runner: ubuntu-24.04, arch: amd64}
-          - {os: darwin, runner: macos-15, arch: arm64}
-          - {os: windows, runner: windows-2025, arch: amd64}
+          - {os: linux, runner: ubuntu-24.04, arch: amd64, shell: bash}
+          - {os: darwin, runner: macos-15, arch: arm64, shell: bash}
+          - {os: windows, runner: windows-2025, arch: amd64, shell: 'msys2 {0}'}
     steps:
       # manuscript goes at the workspace root, because its composite actions refer to each other
       # as `./.github/actions/...`, which resolves from the workspace root.
@@ -36,19 +40,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: pg
-      - uses: ./.github/actions/rust-env
-        with:
-          os: ${{ matrix.os }}
-          arch: ${{ matrix.arch }}
+      - uses: ./.github/actions/toolchain
       - name: Install PostgreSQL
         if: matrix.os == 'darwin'
         shell: bash
         run: brew install postgresql@16
       - name: Build ms
-        shell: bash
         run: |
-          cargo xtask runtime
-          cargo build --release --locked -p ms-cli
+          cmake --preset release
+          cmake --build --preset release
       - name: Test against a real server
         shell: bash
         run: |
@@ -63,7 +63,7 @@ jobs:
           esac
           export PG_BIN
           "$PG_BIN/postgres" --version
-          ms="$PWD/target/release/ms"
+          ms="$PWD/.artifacts/build/release/src/cli/ms"
           # initdb refuses to run as root; the hosted runners are not root.
           vars=$(pg/tests/start-postgres.sh "$RUNNER_TEMP/pg")
           export $vars
